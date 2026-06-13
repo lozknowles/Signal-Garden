@@ -8,6 +8,8 @@ It searches for sources, writes notes into an Obsidian vault, synthesizes daily 
 
 It is not a polished SaaS product or production framework. It is a working reference project for people who want to clone, fork, study, and adapt a personal research agent.
 
+For a view of where the project could evolve next, see [docs/news-radar-roadmap.md](docs/news-radar-roadmap.md).
+
 ![Signal Garden runtime schematic](docs/images/signal-garden-runtime-schematic.png)
 
 ## What It Does
@@ -18,6 +20,9 @@ It is not a polished SaaS product or production framework. It is a working refer
 - Tracks concept recency, frequency, and co-occurrence relationships
 - Builds dashboard, health, source archive, and trend alert notes
 - Generates styled daily HTML/PDF reports
+- Includes a dedicated Top 10 Trending Repos section in the daily PDF and HTML report
+- Deduplicates incoming stories, scores them, and surfaces a radar triage view in the brief and dashboard
+- Exposes graphical radar score dials in the admin app for thresholds and weight tuning, plus live previewing against recent source notes and named presets
 - Renders Active Areas and New Areas as visual report sections
 - Supports manual clip ingestion from an Obsidian inbox
 - Supports personal RSS, blog, and X feed/source ingestion
@@ -57,19 +62,29 @@ python -m venv venv
 venv\Scripts\activate
 ```
 
-3. Install dependencies.
+3. Install runtime dependencies.
 
 ```bash
 pip install -r requirements.txt
 ```
 
-4. Copy the example environment file.
+If you also want the test runner and other local dev tooling:
+
+```bash
+pip install -r requirements-dev.txt
+```
+
+4. Make sure the external apps you want to use are installed and reachable.
+
+Signal Garden writes into an Obsidian vault, and some workflows also depend on other local apps or services such as Hermes. Those are separate from Python dependencies and need to be installed and configured on your machine.
+
+5. Copy the example environment file.
 
 ```bash
 copy .env.example .env
 ```
 
-5. Edit `.env`.
+6. Edit `.env`.
 
 Minimum useful values:
 
@@ -79,19 +94,19 @@ SIGNAL_GARDEN_VAULT_PATH=C:\Path\To\Your\ObsidianVault
 SIGNAL_GARDEN_CONFIG_PATH=areas.json
 ```
 
-6. Review `areas.json`.
+7. Review `areas.json`.
 
 This file defines the folders, research topics, preferred sources, priority topics, and MOC categories that drive the research loop.
 
-7. Run the agent.
+8. Run the agent.
 
 ```bash
 python signal_garden.py run
 ```
 
-8. Open your Obsidian vault.
+9. Open your Obsidian vault.
 
-Look for generated notes under folders such as `Daily`, `Weekly`, `Sources`, `MOCs`, `Memory`, `Reading`, `Audio`, `Archive`, and `Alerts`.
+Look for generated notes under folders such as `Daily`, `Weekly`, `Sources`, `MOCs`, `Memory`, `Reading`, `Audio`, `Archive`, and `Alerts`. If `Sources/` is empty, the daily brief now falls back to recent notes in research-oriented folders such as `Research`, `Reading`, `ConceptMemory`, `Memory`, `Areas`, and `Projects`.
 
 ## Configuration
 
@@ -99,7 +114,9 @@ The main configuration surfaces are:
 
 - `.env` for local paths, API keys, email, Open Notebook, and Google Drive settings
 - `areas.json` for topics, folder mappings, priority boosts, source preferences, and personal source feeds
+- `areas.json` for topics, folder mappings, priority boosts, source preferences, radar score dials, and personal source feeds
 - Obsidian inbox files for manual clips
+- External desktop apps and local services such as Obsidian and Hermes, when you use workflows that depend on them
 
 Important environment variables:
 
@@ -197,6 +214,7 @@ Reusable support code now lives in `signal_garden_core/`:
 - `source_notes.py` and `source_quality.py` for source metadata, digest input, and source filtering
 - `semantic.py` for concept and relationship state normalization, momentum, velocity, and trend math
 - `integrations.py` for Open Notebook, podcast bundle, and Google Drive helpers
+- `last30days_provider.py` for optional burst-research imports from the `last30days` skill
 - `pdf_export.py` for local HTML-to-PDF export
 - `text.py` for note-title and topic-label normalization
 
@@ -209,6 +227,18 @@ Signal Garden stores semantic state in the vault under `Memory/`:
 - `concept_frequency.json` remains as a legacy count cache
 - `queue_feedback.json` lets manual clips influence queue prioritization
 - `manual_clip_state.json` prevents repeated ingestion of the same clip
+
+## Roadmap
+
+The current comparison against Horizon suggests a few high-value directions for Signal Garden:
+
+- stronger story deduplication before synthesis
+- AI ranking and filtering for incoming items
+- enrichment and discussion summaries for high-priority stories
+- a radar-style triage view for emerging topics and clusters
+- optional multilingual briefing output
+
+The detailed breakdown lives in [docs/news-radar-roadmap.md](docs/news-radar-roadmap.md).
 
 The dashboard surfaces:
 
@@ -283,6 +313,38 @@ Then run:
 ```bash
 python upload_drive_artifacts.py --latest
 ```
+
+## Optional last30days Import
+
+Signal Garden can optionally import burst-research results from the installed
+`last30days` skill. The integration is disabled by default and is controlled
+through `areas.json` under `integrations.last30days`.
+
+Recommended defaults:
+
+```json
+{
+  "integrations": {
+    "last30days": {
+      "enabled": false,
+      "trigger": "priority_topics",
+      "python": "python3.12",
+      "script_path": "/home/loz/.codex/skills/last30days/scripts/last30days.py",
+      "lookback_days": 30,
+      "timeout_seconds": 300,
+      "max_candidates": 12,
+      "minimum_score": 45
+    }
+  }
+}
+```
+
+When enabled, Signal Garden runs `last30days` as a subprocess with
+`--emit=json`, converts the top candidates into source notes, and keeps the
+existing vault and radar pipeline in charge of storage and prioritization.
+You can also supply a `topic_mix` list so one run can gather evidence across
+multiple related areas such as AI, OCR, vision processing, home automation,
+and open-source repository momentum before the brief is rendered.
 
 ## Optional Email Delivery
 

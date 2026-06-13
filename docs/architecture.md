@@ -99,6 +99,23 @@ Concept momentum, relationship movement, source quality, and manual clip feedbac
 
 That feedback loop is what makes Signal Garden more than a one-shot summarizer.
 
+The daily run now also builds a deduplicated radar catalog so the brief and dashboard can show canonical stories, scores, and top-enriched items instead of repeating the same link several times.
+
+Radar thresholds and weights are configurable from the admin UI and stored under the `radar` block in `areas.json`.
+The admin app also previews the radar score against recent source notes and named presets, with a short explanation of what changed.
+
+### 9. Radar Improvements In View
+
+The current signal-processing shape is already close to a news radar, but the next useful steps are:
+
+- dedupe repeated stories before synthesis
+- rank and filter items by importance before they reach the brief
+- enrich the top items with context and discussion
+- split "new today" from "already known"
+- expose a dashboard for clusters, queue pressure, and emerging topics
+
+See [news-radar-roadmap.md](news-radar-roadmap.md) for the full comparison-driven backlog.
+
 ## Main Scripts
 
 - `research_agent.py`: end-to-end research, synthesis, memory, reporting, and optional podcast handoff

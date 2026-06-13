@@ -10,6 +10,13 @@ import shutil
 import time
 
 from dotenv import load_dotenv
+from signal_garden_core.radar import (
+    explain_radar_difference,
+    load_recent_radar_preview_samples,
+    normalize_radar_config,
+    radar_preset_config,
+    score_story_record,
+)
 
 
 PROJECT_PATH = Path(__file__).resolve().parent
@@ -199,6 +206,19 @@ class AdminHandler(BaseHTTPRequestHandler):
             )
             return
 
+        if parsed.path == "/api/radar-samples":
+            self.send_json(
+                {
+                    "ok": True,
+                    "samples": load_recent_radar_preview_samples(
+                        vault_path(),
+                        hours=168,
+                        limit=12
+                    )
+                }
+            )
+            return
+
         relative = parsed.path.lstrip("/") or "index.html"
         target = (APP_PATH / relative).resolve()
 
@@ -274,6 +294,83 @@ class AdminHandler(BaseHTTPRequestHandler):
                 output = {"sources": merged}
                 write_json(path, output)
                 self.send_json({"ok": True, "personal_sources": output})
+                return
+
+            if parsed.path == "/api/radar-preview":
+                story = payload.get("story", {})
+                incoming_config = payload.get("config", {})
+                if isinstance(incoming_config, dict) and "thresholds" in incoming_config:
+                    radar_source = incoming_config
+                elif isinstance(incoming_config, dict):
+                    radar_source = incoming_config.get("radar", {})
+                else:
+                    radar_source = {}
+
+                radar_config = normalize_radar_config(radar_source)
+                compare_preset = str(payload.get("compare_preset", "default") or "default").strip().lower()
+                if compare_preset == "default":
+                    baseline_config = normalize_radar_config({})
+                    baseline_label = "Default"
+                else:
+                    baseline_config = radar_preset_config(compare_preset)
+                    baseline_label = compare_preset.replace("_", " ").title()
+
+                if not isinstance(story, dict):
+                    self.send_json({"error": "story must be an object"}, status=400)
+                    return
+
+                duplicate_count = story.get("duplicate_count", 1)
+                try:
+                    duplicate_count = int(duplicate_count)
+                except Exception:
+                    duplicate_count = 1
+
+                score, signals = score_story_record(
+                    story,
+                    duplicate_count=max(duplicate_count, 1),
+                    radar_config=radar_config
+                )
+
+                baseline_score, baseline_signals = score_story_record(
+                    story,
+                    duplicate_count=max(duplicate_count, 1),
+                    radar_config=baseline_config
+                )
+                explanation = explain_radar_difference(
+                    score,
+                    signals,
+                    baseline_score,
+                    baseline_signals
+                )
+
+                thresholds = radar_config["thresholds"]
+                if score >= thresholds["hot"]:
+                    label = "Hot"
+                elif score >= thresholds["strong"]:
+                    label = "Strong"
+                elif score >= thresholds["watch"]:
+                    label = "Watch"
+                else:
+                    label = "Background"
+
+                self.send_json(
+                    {
+                    "ok": True,
+                    "score": score,
+                    "label": label,
+                    "signals": signals,
+                        "baseline": {
+                            "label": baseline_label,
+                            "score": baseline_score,
+                            "signals": baseline_signals,
+                            "delta": round(score - baseline_score, 2),
+                        },
+                        "explanation": explanation,
+                        "thresholds": thresholds,
+                        "config": radar_config,
+                        "baseline_config": baseline_config,
+                }
+                )
                 return
 
             self.send_json({"error": "Not found"}, status=404)

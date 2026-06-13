@@ -23,6 +23,7 @@ Signal Garden currently:
 - falls back to the last 72 hours for the active topic, then a broader 72-hour recent overview, when the strict 24-hour daily window is empty
 - writes a weekly rollup from the last 7 days of sources
 - writes a calm weekly reading issue with Deep Reads, Practical Reads, New Area, Wildcard, and Follow-up sections
+- includes a dedicated Top 10 Trending Repos block in the daily PDF and HTML report so GitHub momentum stays visible
 - writes an audio-ready single-voice script and an Open Notebook podcast handoff note
 - can sync source URLs into Open Notebook through its local API and optionally submit a single-presenter podcast generation job
 - adds a Podcast section to the daily PDF with Open Notebook status, handoff, source bundle, and audio links when available
@@ -31,6 +32,9 @@ Signal Garden currently:
 - supports a `--test-email` mode for validating SMTP delivery without running a full research cycle
 - now treats mobile development as a first-class semantic domain, including Android, iOS, React Native, PWA, AR, speech, GPX, and image-based location work
 - now treats open-source OCR as a first-class semantic area, gives it a short configurable priority boost before it cools off, and tracks weekly GitHub trending repositories in the weekly rollup
+- can optionally import burst-research results from the installed `last30days` skill when the integration is enabled for a topic
+- can import a configured `last30days.topic_mix` before rendering the brief so related areas contribute source notes in a single run
+- builds the daily repo section from recent GitHub-bearing source notes plus the weekly trending fallback instead of relying on a tiny static sample
 - keeps the daily brief centered on the last 24 hours of sources so new areas can appear alongside recurring themes
 - uses mobile-specific site-targeted search hints plus a richer mobile-doc domain list so mobile topics are more likely to produce actual source notes
 - renders a mobile platform balance section so Android and iOS stay visible together instead of one taking over the brief
@@ -87,6 +91,10 @@ The main rough edges are tracked in `TODO.md`. The most important ones are:
 - Automated tests and CI are still light.
 - Web search can fail or return thin results.
 - Open Notebook, Google Drive, email, and PDF export remain optional local-environment integrations.
+- `last30days` is integrated as an opt-in provider, but the topic-gating policy is still simple and should be revisited before broadening its use.
+- Obsidian and any other external desktop apps or local services, such as Hermes, are outside Python dependency management and must be installed separately when a workflow uses them.
+- The daily PDF should keep a distinct trending-repos section sourced from GitHub weekly trending results and cached locally when the network is unavailable.
+- The daily PDF should prefer merged repo evidence from recent source notes and trending fallback data so a "Top 10" section can actually reach ten entries when the corpus supports it.
 - A first-run setup wizard would make forks much easier.
 
 ## Suggested Data Model Direction
@@ -132,10 +140,11 @@ Signal Garden now also maintains:
 - Treat Open Notebook integration as opt-in. Do not submit podcast jobs unless `OPEN_NOTEBOOK_GENERATE_PODCAST=true`.
 - Open Notebook source sync and podcast generation require Docker Desktop plus `docker compose -f open-notebook.docker-compose.yml up -d` to be running first. If the API at `http://localhost:5055` is down, Signal Garden should still write the audio script and handoff, but it cannot submit or monitor a podcast job.
 - Keep Signal Garden podcasts in the single-voice bulletin style: precise, sparse, source-grounded, and closer to a shipping forecast than a radio discussion.
+- Treat `last30days` as an optional evidence-import provider. Preserve its JSON boundary, keep imports bounded, and do not make the daily run depend on it.
 - Treat Google Drive upload as opt-in. Do not upload unless `GOOGLE_DRIVE_UPLOAD_ENABLED=true` and either a local Drive folder or `rclone` remote is configured.
 - Treat `.env` as local-only and keep secrets out of commits.
 - Prefer configurable paths (`SIGNAL_GARDEN_VAULT_PATH`, `SIGNAL_GARDEN_CONFIG_PATH`, image path overrides) over hardcoded local machine paths.
-- Keep daily PDFs useful even when a strict 24-hour window is empty; preserve the 72-hour fallback unless replacing it with something better.
+- Keep daily PDFs useful even when a strict 24-hour window is empty; preserve the 72-hour fallback and broaden into recent vault research folders when `Sources/` is empty.
 - Update the dashboard when any core semantic model changes.
 - Avoid introducing heavy dependencies unless they clearly improve the memory system.
 

@@ -1,0 +1,169 @@
+{
+    "folders": [
+        "Areas",
+        "Projects",
+        "Research",
+        "People",
+        "Daily",
+        "Weekly",
+        "Reading",
+        "Audio",
+        "Alerts",
+        "Inbox",
+        "MOCs",
+        "Sources",
+        "Reports",
+        "Archive",
+        "Logs",
+        "Memory",
+ 	"ConceptMemory"
+    ],
+
+    "research_topics": [
+        "AI agents",
+        "AI",
+        "MCP servers",
+        "autonomous workflows",
+        "local-first AI systems",
+        "Obsidian AI integrations",
+        "persistent memory systems",
+        "voice AI workflows",
+        "Vision Processing",
+        "Home Automation",
+        "Open Source top 10 repos",
+        "knowledge graphs",
+        "AI orchestration systems",
+        "vector databases for agents",
+        "mobile app architecture",
+        "native mobile development",
+        "cross-platform mobile development",
+        "React Native",
+        "Progressive Web Apps",
+        "Android development",
+        "iOS development",
+        "augmented reality apps",
+        "speech interfaces on mobile",
+        "GPX mapping and route tracking",
+        "image-based location detection"
+        ,
+        "OCR",
+        "Open Source OCR",
+        "open source OCR"
+    ],
+
+    "priority_topics": [
+        "AI Agents",
+        "AI",
+        "Vision Processing",
+        "Home Automation",
+        "Open Source top 10 repos",
+        "OCR",
+        "Open Source OCR",
+        "open source OCR"
+    ],
+
+    "priority_topic_boosts": {
+        "ocr": 2
+    },
+
+    "preferred_sources": [
+        "medium.com",
+        "towardsdatascience.com",
+        "github.com",
+        "arxiv.org",
+        "huggingface.co",
+        "openai.com",
+        "anthropic.com",
+        "langchain.com",
+        "microsoft.com",
+        "deepmind.google",
+        "ollama.com",
+        "mistral.ai",
+        "replicate.com",
+        "simonwillison.net",
+        "developer.android.com",
+        "developer.apple.com",
+        "reactnative.dev",
+        "docs.expo.dev",
+        "expo.dev",
+        "flutter.dev",
+        "kotlinlang.org",
+        "swift.org",
+        "capacitorjs.com",
+        "ionicframework.com",
+        "developer.mozilla.org",
+        "web.dev",
+        "learn.microsoft.com",
+        "developers.google.com",
+        "docs.unity.com",
+        "unity.com",
+        "mapbox.com",
+        "openstreetmap.org",
+        "mapkit.com",
+        "tesseract-ocr.github.io",
+        "readthedocs.io"
+    ],
+
+    "personal_sources": {
+        "rss_feeds": [],
+        "blog_urls": [],
+        "x_feeds": []
+    },
+
+    "integrations": {
+        "last30days": {
+            "enabled": true,
+            "trigger": "priority_topics",
+            "python": "python3.12",
+            "script_path": "/home/loz/.codex/skills/last30days/scripts/last30days.py",
+            "lookback_days": 30,
+            "timeout_seconds": 300,
+            "max_candidates": 12,
+            "per_topic_limit": 4,
+            "topic_mix": [
+                "AI",
+                "Vision Processing",
+                "Home Automation",
+                "Open Source top 10 repos",
+                "OCR"
+            ],
+            "minimum_score": 45
+        }
+    },
+
+    "moc_categories": {
+
+        "AI Systems": [
+            "AI Agents",
+            "MCP",
+            "Local-First AI"
+        ],
+
+        "Memory Systems": [
+            "Knowledge Graphs",
+            "Persistent Memory",
+            "Vector Databases"
+        ],
+
+        "Voice AI": [
+            "Voice AI"
+        ],
+
+        "Mobile Development": [
+            "Mobile Development",
+            "React Native",
+            "Progressive Web Apps",
+            "Android Development",
+            "iOS Development",
+            "Augmented Reality",
+            "Speech Interfaces",
+            "GPX Mapping",
+            "Visual Location Detection"
+        ],
+
+        "Document Intelligence": [
+            "Open Source OCR",
+            "OCR"
+        ]
+    }
+}

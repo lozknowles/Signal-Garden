@@ -9,19 +9,94 @@
   ],
   "research_topics": [
     "AI Agents",
+    "AI",
+    "Vision Processing",
+    "Home Automation",
+    "Open Source top 10 repos",
     "Document Intelligence"
   ],
   "priority_topics": [
+    "AI",
+    "Vision Processing",
+    "Home Automation",
+    "Open Source top 10 repos",
     "Open Source OCR"
   ],
   "preferred_sources": [
     "openai.com",
     "github.com"
   ],
+  "radar": {
+    "thresholds": {
+      "hot": 5.5,
+      "strong": 3.5,
+      "watch": 2
+    },
+    "weights": {
+      "trusted_domains": {
+        "arxiv.org": 2,
+        "developer.android.com": 1.5,
+        "developer.apple.com": 1.5,
+        "docs.expo.dev": 1,
+        "github.com": 1,
+        "news.ycombinator.com": 1,
+        "openai.com": 1.5,
+        "reddit.com": 0.75,
+        "reactnative.dev": 1.25,
+        "web.dev": 1
+      },
+      "freshness": {
+        "6h": 2,
+        "24h": 1.5,
+        "72h": 1
+      },
+      "depth": {
+        "full": 1.25,
+        "long": 0.75,
+        "medium": 0.5
+      },
+      "title": {
+        "signal": 0.75,
+        "generic": -0.25,
+        "descriptive": 0.25
+      },
+      "metadata": {
+        "description": 0.25,
+        "published": 0.25
+      },
+      "duplicate_bonus_max": 1.5,
+      "duplicate_bonus_scale": 0.55,
+      "topic": {
+        "new": 1,
+        "emerging": 0.75,
+        "active": 0.5
+      }
+    }
+  },
   "personal_sources": {
     "rss_feeds": [],
     "blog_urls": [],
     "x_feeds": []
+  },
+  "integrations": {
+    "last30days": {
+      "enabled": false,
+      "trigger": "priority_topics",
+      "python": "python3.12",
+      "script_path": "/home/loz/.codex/skills/last30days/scripts/last30days.py",
+      "lookback_days": 30,
+      "timeout_seconds": 300,
+      "max_candidates": 12,
+      "per_topic_limit": 4,
+      "topic_mix": [
+        "AI",
+        "Vision Processing",
+        "Home Automation",
+        "Open Source top 10 repos",
+        "Open Source OCR"
+      ],
+      "minimum_score": 45
+    }
   },
   "moc_categories": {
     "AI Systems": [
