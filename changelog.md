@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased
+
+- Broadened the daily source collector so an empty `Sources/` folder falls back to recent research and note folders in the configured vault instead of producing an empty brief.
+- Expanded `last30days` imports to run across a configurable topic mix before the daily brief is rendered, so AI, OCR, vision, home automation, and repo-focused evidence can land in the same report.
+- Changed the daily Top 10 Trending Repos block to merge repo-bearing source notes with the trending fallback feed instead of showing a sparse cached sample.
+- Added a dedicated Top 10 Trending Repos section to the daily PDF and HTML report so GitHub momentum is visible alongside the brief.
+- Added an optional `last30days` burst-research provider that can import high-value community evidence as source notes when enabled in `areas.json`.
+- Added a subprocess adapter, note rendering, fixtures, and tests for the `last30days` JSON report contract.
+- Documented the new `integrations.last30days` config block in the README and aligned the sample configs with the new provider.
+- Added a news-radar-inspired roadmap documenting deduplication, scoring, enrichment, discussion summaries, multilingual output, and delivery improvements for Signal Garden.
+- Updated the README, architecture notes, and TODO list to keep the project docs aligned with the current comparison against Horizon.
+- Added deduplicated radar catalogs with story scoring, canonical URL normalization, and top-item enrichment for source context and HN/Reddit discussion summaries.
+- Added a dedicated Radar Triage section to the daily brief, HTML report, and dashboard so unique stories and high-priority clusters are visible at a glance.
+- Added graphical radar score dials to the admin app and wired them through to the scoring thresholds and weights stored in `areas.json`.
+- Added editable trusted-domain weights, a live radar score preview, and preset tuning modes for balanced, aggressive, and noise-filtering configurations.
+- Added a before/after preview comparison so the admin app can show current radar settings against the default baseline for the same sample story.
+- Added real source-note samples, named preset comparisons, and a "why changed" explainer to the live radar preview so tuning decisions are easier to trust.
+
 ## 0.2.0 - 2026-05-26
 
 - Split reusable runtime helpers out of `research_agent.py` into `signal_garden_core/semantic.py`, `signal_garden_core/integrations.py`, and `signal_garden_core/pdf_export.py`.

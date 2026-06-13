@@ -1,6 +1,7 @@
 from openai import OpenAI
 from dotenv import load_dotenv
 from datetime import datetime, date, timedelta
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from duckduckgo_search import DDGS
 from itertools import combinations
 from email.message import EmailMessage
@@ -38,6 +39,12 @@ from signal_garden_core.integrations import (
     save_open_notebook_podcast_bundle,
     upload_report_artifacts_to_google_drive,
 )
+from signal_garden_core.last30days_provider import (
+    import_last30days_report,
+    render_last30days_note_body,
+    run_last30days,
+)
+from signal_garden_core.radar import build_story_radar_catalog
 from signal_garden_core.semantic import (
     concept_momentum,
     concept_trend_delta,
@@ -2410,47 +2417,96 @@ def defuddle(url):
 
 def collect_recent_source_notes(hours=24, topic=None):
 
-    sources_dir = VAULT_PATH / "Sources"
-
-    if not sources_dir.exists():
-
-        return []
-
     cutoff = datetime.now() - timedelta(hours=hours)
 
     records = []
     topic_scope = resolve_recent_source_scope(topic)
 
-    for note_path in sorted(
-        sources_dir.glob("*.md")
-    ):
+    def scan_folder(folder_name, apply_topic_scope=True):
 
-        record = extract_source_note_record(note_path)
+        folder_path = VAULT_PATH / folder_name
 
-        if not record:
+        if not folder_path.exists():
 
-            continue
+            return []
 
-        # Keep commercial mobile carrier/retail pages out of research-facing
-        # catalogs. These can match broad mobile queries but they are product
-        # sales pages, not useful research sources.
-        if source_rejection_reason(record):
+        folder_records = []
 
-            continue
+        for note_path in sorted(
+            folder_path.glob("*.md")
+        ):
 
-        seen_at = parse_iso_datetime(
-            record.get("retrieved_at")
-        )
+            record = extract_source_note_record(note_path)
 
-        if seen_at and seen_at >= cutoff:
+            if not record:
 
-            if topic_scope and normalize_topic_label(
+                continue
+
+            # Keep commercial mobile carrier/retail pages out of
+            # research-facing catalogs. These can match broad mobile queries
+            # but they are product sales pages, not useful research sources.
+            if source_rejection_reason(record):
+
+                continue
+
+            seen_at = parse_iso_datetime(
+                record.get("retrieved_at")
+            )
+
+            if not seen_at or seen_at < cutoff:
+
+                continue
+
+            if not record.get("topic"):
+
+                record["topic"] = Path(note_path).stem
+
+            if not record.get("source_type"):
+
+                record["source_type"] = folder_name.lower()
+
+            if not record.get("domain"):
+
+                record["domain"] = folder_name.lower()
+
+            if not record.get("site"):
+
+                record["site"] = folder_name
+
+            if apply_topic_scope and topic_scope and normalize_topic_label(
                 record.get("topic")
             ) not in topic_scope:
 
                 continue
 
-            records.append(record)
+            folder_records.append(record)
+
+        return folder_records
+
+    records = scan_folder(
+        "Sources",
+        apply_topic_scope=True
+    )
+
+    if not records:
+
+        fallback_folders = [
+            "Research",
+            "Reading",
+            "ConceptMemory",
+            "Memory",
+            "Areas",
+            "Projects"
+        ]
+
+        for folder_name in fallback_folders:
+
+            records.extend(
+                scan_folder(
+                    folder_name,
+                    apply_topic_scope=True
+                )
+            )
 
     records.sort(
         key=lambda item: item.get("retrieved_at", ""),
@@ -2810,6 +2866,277 @@ def ingest_personal_sources(default_topic, limit=10, feed_item_limit=5):
         save_personal_source_state(state)
 
     return ingested
+
+
+def last30days_integration_config():
+
+    integrations = CONFIG.get("integrations", {})
+
+    if not isinstance(integrations, dict):
+
+        return {}
+
+    config = integrations.get("last30days", {})
+
+    return config if isinstance(config, dict) else {}
+
+
+def should_run_last30days_for_topic(topic):
+
+    config = last30days_integration_config()
+
+    if not parse_bool_env(
+        "LAST30DAYS_ENABLED",
+        False
+    ) and not parse_bool_env(
+        "SIGNAL_GARDEN_LAST30DAYS_ENABLED",
+        False
+    ) and not config.get("enabled"):
+
+        return False
+
+    trigger = str(
+        config.get("trigger", "priority_topics")
+    ).strip().lower()
+
+    if trigger == "all":
+
+        return True
+
+    normalized_topic = normalize_topic_label(topic)
+
+    if trigger == "topics":
+
+        configured_topics = {
+            normalize_topic_label(item)
+            for item in config.get("topics", [])
+            if str(item).strip()
+        }
+
+        return normalized_topic in configured_topics
+
+    priority_topics = {
+        normalize_topic_label(item)
+        for item in PRIORITY_TOPICS
+        if str(item).strip()
+    }
+
+    configured_priority_topics = {
+        normalize_topic_label(item)
+        for item in config.get("priority_topics", [])
+        if str(item).strip()
+    }
+
+    return normalized_topic in (priority_topics | configured_priority_topics)
+
+
+def ingest_last30days_sources(default_topic, limit=12):
+
+    if not should_run_last30days_for_topic(default_topic):
+
+        return [], None
+
+    config = last30days_integration_config()
+    python_bin = str(config.get("python") or "python3.12").strip() or "python3.12"
+    script_path = str(
+        config.get("script_path")
+        or "/home/loz/.codex/skills/last30days/scripts/last30days.py"
+    ).strip()
+    try:
+        timeout_seconds = int(config.get("timeout_seconds") or 300)
+    except (TypeError, ValueError):
+        timeout_seconds = 300
+    try:
+        days = int(config.get("lookback_days") or 30)
+    except (TypeError, ValueError):
+        days = 30
+    try:
+        minimum_score = float(config.get("minimum_score") or 45)
+    except (TypeError, ValueError):
+        minimum_score = 45.0
+    try:
+        per_topic_limit = int(config.get("per_topic_limit") or max(3, min(limit, 5)))
+    except (TypeError, ValueError):
+        per_topic_limit = max(3, min(limit, 5))
+    try:
+        per_topic_timeout_seconds = int(
+            config.get("per_topic_timeout_seconds")
+            or min(timeout_seconds, 120)
+        )
+    except (TypeError, ValueError):
+        per_topic_timeout_seconds = min(timeout_seconds, 120)
+
+    topic_mix = [
+        str(item).strip()
+        for item in config.get("topic_mix", [])
+        if str(item).strip()
+    ]
+    topic_plan = []
+    seen_topics = set()
+
+    for topic in [default_topic, *topic_mix]:
+        normalized_topic = normalize_topic_label(topic)
+        if normalized_topic in seen_topics:
+            continue
+        seen_topics.add(normalized_topic)
+        topic_plan.append(topic)
+
+    extra_args = ["--auto-resolve"]
+    records = []
+    diagnostics_by_topic = []
+    seen_urls = set()
+    skipped = []
+    topic_results = {}
+
+    def run_topic(topic):
+        return topic, run_last30days(
+            topic,
+            python_bin=python_bin,
+            script_path=script_path,
+            emit="json",
+            days=days,
+            timeout_seconds=per_topic_timeout_seconds,
+            extra_args=extra_args,
+        )
+
+    with ThreadPoolExecutor(max_workers=min(len(topic_plan), 4)) as executor:
+        futures = [
+            executor.submit(run_topic, topic)
+            for topic in topic_plan
+        ]
+
+        for future in as_completed(futures):
+            topic, result = future.result()
+            topic_results[topic] = result
+
+    for topic in topic_plan:
+        result = topic_results.get(topic)
+
+        if not result or not result.ok or not result.report:
+
+            message = (
+                result.error
+                if result and result.error
+                else "last30days integration did not return usable JSON"
+            )
+            skipped.append(
+                {
+                    "topic": topic,
+                    "error": message,
+                    "returncode": result.returncode if result else 1,
+                }
+            )
+            continue
+
+        imported = import_last30days_report(
+            result.report,
+            topic=topic,
+            max_candidates=per_topic_limit,
+            minimum_score=minimum_score,
+        )
+
+        for record in imported["source_records"]:
+
+            url = record.get("url", "").strip()
+            if url and url in seen_urls:
+                continue
+            if url:
+                seen_urls.add(url)
+
+            note_body = render_last30days_note_body(record)
+            source_title = record.get("note_title") or record.get("title") or "last30days"
+            domain = record.get("domain") or "last30days"
+            retrieved_at = datetime.now().isoformat()
+
+            output_record = dict(record)
+            output_record["retrieved_at"] = retrieved_at
+            output_record["content"] = note_body
+            output_record["note_title"] = source_title
+            output_record["domain"] = domain
+            output_record["topic"] = topic
+
+            vault.save_note(
+
+                "Sources",
+
+                source_title,
+
+                note_body,
+
+                tags=[
+                    "source",
+                    "last30days"
+                ],
+
+                metadata={
+                    "url": record.get("url", ""),
+                    "domain": domain,
+                    "retrieved_at": retrieved_at,
+                    "topic": topic,
+                    "source_type": "last30days",
+                    "title": source_title,
+                    "full_title": record.get("full_title", source_title),
+                    "cluster_id": record.get("cluster_id", ""),
+                    "external_item_id": record.get("external_item_id", ""),
+                    "external_score": record.get("external_score"),
+                    "uncertainty": record.get("uncertainty", ""),
+                    "platforms": ", ".join(record.get("platforms", [])),
+                    "plan_source": imported["diagnostics"].get("plan_source", ""),
+                }
+            )
+
+            records.append(output_record)
+
+        diagnostics_by_topic.append(
+            {
+                "topic": topic,
+                "candidates": len(imported["source_records"]),
+                "sources": imported["diagnostics"].get("sources", []),
+                "plan_source": imported["diagnostics"].get("plan_source", ""),
+                "range_from": imported["diagnostics"].get("range_from", ""),
+                "range_to": imported["diagnostics"].get("range_to", ""),
+            }
+        )
+
+    if not records:
+
+        message = "last30days integration did not return usable JSON"
+        if skipped:
+            message = "; ".join(
+                f"{item['topic']}: {item['error']}"
+                for item in skipped
+            )
+        print(f"last30days integration skipped: {message}")
+        return [], {
+            "ok": False,
+            "error": message,
+            "returncode": skipped[0]["returncode"] if skipped else 1,
+            "topics": topic_plan,
+            "skipped": skipped,
+        }
+
+    topics_imported = [
+        item["topic"]
+        for item in diagnostics_by_topic
+        if item.get("candidates")
+    ]
+    diagnostics = {
+        "ok": True,
+        "topics": topic_plan,
+        "topics_imported": topics_imported,
+        "diagnostics_by_topic": diagnostics_by_topic,
+        "candidates": len(records),
+        "sources": sorted(
+            {
+                source
+                for item in diagnostics_by_topic
+                for source in item.get("sources", [])
+            }
+        ),
+        "skipped": skipped,
+    }
+
+    return records, diagnostics
 
 
 def get_top_concepts(limit=5):
@@ -3429,6 +3756,166 @@ def build_source_clusters(source_catalog, brief, ranked_sources=None):
     return cluster_list
 
 
+def render_radar_triage_markdown(
+    radar_catalog,
+    raw_source_count=None,
+    max_items=6
+):
+
+    lines = [
+        "## Radar Triage",
+        ""
+    ]
+
+    if not radar_catalog:
+
+        lines.append(
+            "- No deduplicated stories found in the selected window."
+        )
+        return "\n".join(lines)
+
+    unique_story_count = len(radar_catalog)
+    raw_source_count = (
+        raw_source_count
+        if raw_source_count is not None
+        else sum(
+            int(item.get("duplicate_count", 1) or 1)
+            for item in radar_catalog
+        )
+    )
+
+    hot_count = sum(
+        1
+        for item in radar_catalog
+        if item.get("radar_label") in {"Hot", "Strong"}
+    )
+
+    lines.append(
+        f"- Unique stories: {unique_story_count}"
+    )
+    lines.append(
+        f"- Raw notes collapsed: {raw_source_count}"
+    )
+    lines.append(
+        f"- High-priority stories: {hot_count}"
+    )
+    lines.append("")
+
+    for item in radar_catalog[:max_items]:
+
+        title = item.get("note_title") or item.get("title") or "Untitled"
+        domain = item.get("domain", "")
+        score = float(item.get("radar_score", 0.0) or 0.0)
+        label = item.get("radar_label", "Background")
+        duplicates = int(item.get("duplicate_count", 1) or 1)
+        line = (
+            f"- [[{title}]] · {label} "
+            f"({score:.2f})"
+        )
+
+        if domain:
+
+            line += f" · {domain}"
+
+        if duplicates > 1:
+
+            line += f" · {duplicates} variants"
+
+        lines.append(line)
+
+        context = item.get("radar_context", "")
+        if context:
+            lines.append(
+                f"  - Context: {context}"
+            )
+
+        discussion = item.get("discussion_summary", "")
+        if discussion:
+            lines.append(
+                f"  - Discussion: {discussion}"
+            )
+
+        variants = item.get("story_variants", [])
+        if variants and len(variants) > 1:
+            variant_titles = [
+                variant.get("title", "")
+                for variant in variants[:4]
+                if variant.get("title", "")
+            ]
+            if variant_titles:
+                lines.append(
+                    f"  - Variants: {', '.join(variant_titles)}"
+                )
+
+    return "\n".join(lines)
+
+
+def render_radar_triage_html(
+    radar_catalog,
+    source_catalog,
+    max_items=6
+):
+
+    if not radar_catalog:
+
+        return """
+        <div class="empty-state">No deduplicated stories found in the selected window.</div>
+        """
+
+    cards = []
+    unique_story_count = len(radar_catalog)
+    raw_source_count = sum(
+        int(item.get("duplicate_count", 1) or 1)
+        for item in radar_catalog
+    )
+    hot_count = sum(
+        1
+        for item in radar_catalog
+        if item.get("radar_label") in {"Hot", "Strong"}
+    )
+
+    for item in radar_catalog[:max_items]:
+
+        title = html_escape(item.get("note_title") or item.get("title") or "Untitled")
+        score = float(item.get("radar_score", 0.0) or 0.0)
+        label = html_escape(item.get("radar_label", "Background"))
+        domain = html_escape(item.get("domain", ""))
+        context = html_escape(item.get("radar_context", ""))
+        discussion = html_escape(item.get("discussion_summary", ""))
+        duplicates = int(item.get("duplicate_count", 1) or 1)
+        refs = build_html_source_refs(
+            [item.get("id")],
+            source_catalog
+        )
+        variants = item.get("story_variants", [])
+        variant_titles = [
+            html_escape(variant.get("title", ""))
+            for variant in variants[:4]
+            if variant.get("title", "")
+        ]
+
+        cards.append(
+            f"""
+            <div class="item-card">
+              <div class="item-text"><a href="{html_escape(item.get('note_uri', ''))}">{title}</a></div>
+              <div class="item-meta">{label} · score {score:.2f}{f' · {domain}' if domain else ''}{f' · {duplicates} variants' if duplicates > 1 else ''}</div>
+              {f'<div class="item-meta">{refs}</div>' if refs else ''}
+              {f'<div class="item-meta">{context}</div>' if context else ''}
+              {f'<div class="item-meta">{discussion}</div>' if discussion else ''}
+              {f'<div class="item-meta">Variants: {", ".join(variant_titles)}</div>' if len(variant_titles) > 1 else ''}
+            </div>
+            """
+        )
+
+    return f"""
+    <div class="item-card item-card-accent">
+      <div class="item-text">Unique stories: {unique_story_count}</div>
+      <div class="item-meta">Raw notes collapsed: {raw_source_count} · High-priority stories: {hot_count}</div>
+    </div>
+    {''.join(cards)}
+    """
+
+
 def render_source_clusters_markdown(cluster_list, max_clusters=4):
 
     lines = [
@@ -3726,6 +4213,267 @@ def fetch_weekly_trending_repositories(limit=8, refresh_hours=12):
     save_weekly_trending_repository_cache(payload)
 
     return repo_cards[:limit]
+
+
+GITHUB_REPO_URL_PATTERN = re.compile(
+    r"https?://github\.com/([^/\s?#]+/[^/\s?#]+)",
+    re.IGNORECASE
+)
+
+
+def canonicalize_github_repo_slug(value):
+
+    if not value:
+
+        return ""
+
+    text = str(value).strip()
+
+    if not text:
+
+        return ""
+
+    lower_text = text.lower()
+
+    if "github.com/" in lower_text:
+
+        match = GITHUB_REPO_URL_PATTERN.search(text)
+
+        if not match:
+
+            return ""
+
+        slug = match.group(1)
+    else:
+
+        if "://" in text:
+
+            return ""
+
+        parts = [part for part in text.split("/") if part]
+
+        if len(parts) != 2:
+
+            return ""
+
+        slug = "/".join(parts)
+
+    if slug.endswith(".git"):
+        slug = slug[:-4]
+    slug = slug.strip("/")
+
+    if "/" not in slug:
+
+        return ""
+
+    owner, repo = slug.split("/", 1)
+
+    return f"{owner.lower()}/{repo.lower()}"
+
+
+def is_github_repo_source(record):
+
+    if not isinstance(record, dict):
+
+        return False
+
+    if canonicalize_github_repo_slug(record.get("url", "")):
+
+        return True
+
+    return str(record.get("domain", "")).strip().lower() == "github.com"
+
+
+def split_brief_source_catalog(source_catalog):
+
+    news_sources = [
+        record
+        for record in source_catalog or []
+        if not is_github_repo_source(record)
+    ]
+
+    return news_sources or list(source_catalog or [])
+
+
+def build_trending_repositories(source_catalog, limit=10):
+
+    merged = {}
+
+    for record in source_catalog or []:
+
+        slug = canonicalize_github_repo_slug(
+            record.get("url", "")
+        )
+
+        if not slug:
+
+            continue
+
+        owner, repo = slug.split("/", 1)
+        score = 0.0
+
+        try:
+
+            score = float(record.get("external_score") or record.get("radar_score") or 0)
+
+        except (TypeError, ValueError):
+
+            score = 0.0
+
+        current = merged.get(slug, {})
+
+        merged[slug] = {
+            "owner": owner,
+            "repo": repo,
+            "slug": slug,
+            "title": f"{owner} / {repo}",
+            "url": record.get("url", f"https://github.com/{slug}"),
+            "description": record.get("full_title") or record.get("title") or record.get("description") or record.get("content_excerpt") or current.get("description", ""),
+            "language": record.get("language") or current.get("language", ""),
+            "weekly_stars": int(
+                current.get("weekly_stars", 0)
+                or 0
+            ),
+            "score": max(score, float(current.get("score", 0.0) or 0.0)),
+            "source_type": record.get("source_type") or current.get("source_type", "source-note"),
+        }
+
+    fallback_repositories = fetch_weekly_trending_repositories(
+        limit=limit * 2
+    )
+
+    for repo in fallback_repositories:
+
+        slug = canonicalize_github_repo_slug(repo.get("url", ""))
+
+        if not slug:
+
+            continue
+
+        current = merged.get(slug, {})
+
+        try:
+
+            score = float(repo.get("weekly_stars") or 0)
+
+        except (TypeError, ValueError):
+
+            score = 0.0
+
+        merged[slug] = {
+            "owner": repo.get("owner") or current.get("owner", ""),
+            "repo": repo.get("repo") or current.get("repo", ""),
+            "slug": slug,
+            "title": repo.get("title") or current.get("title") or slug,
+            "url": repo.get("url") or current.get("url") or f"https://github.com/{slug}",
+            "description": repo.get("description") or current.get("description", ""),
+            "language": repo.get("language") or current.get("language", ""),
+            "weekly_stars": int(repo.get("weekly_stars") or current.get("weekly_stars", 0) or 0),
+            "score": max(score, float(current.get("score", 0.0) or 0.0)),
+            "source_type": current.get("source_type", "github-trending"),
+        }
+
+    repositories = sorted(
+        merged.values(),
+        key=lambda item: (
+            item.get("weekly_stars", 0),
+            item.get("score", 0),
+            item.get("title", "")
+        ),
+        reverse=True
+    )
+
+    return repositories[:limit]
+
+
+def render_trending_repositories_markdown(
+    repositories,
+    limit=10
+):
+
+    lines = [
+        "### Top 10 Trending Repos",
+        ""
+    ]
+
+    if not repositories:
+
+        lines.append(
+            "- No trending repositories were available for this report."
+        )
+        lines.append("")
+        return "\n".join(lines)
+
+    for repo in repositories[:limit]:
+
+        repo_link = f"[{repo['title']}]({repo['url']})"
+        meta_bits = []
+
+        if repo.get("language"):
+
+            meta_bits.append(repo["language"])
+
+        if repo.get("weekly_stars"):
+
+            meta_bits.append(
+                f"{repo['weekly_stars']} stars this week"
+            )
+
+        meta = f" ({' · '.join(meta_bits)})" if meta_bits else ""
+        description = repo.get("description", "").strip()
+        description_text = f" - {description}" if description else ""
+
+        lines.append(
+            f"- {repo_link}{meta}{description_text}"
+        )
+
+    lines.append("")
+    return "\n".join(lines)
+
+
+def render_trending_repositories_html(
+    repositories,
+    limit=10
+):
+
+    if not repositories:
+
+        return "Top 10 Trending Repos", """
+        <div class="empty-state">No trending repositories were available for this report.</div>
+        """
+
+    cards = []
+
+    for repo in repositories[:limit]:
+
+        title = html_escape(repo["title"])
+        url = html_escape(repo["url"])
+        description = html_escape(repo.get("description", "").strip())
+        meta_bits = []
+
+        if repo.get("language"):
+
+            meta_bits.append(html_escape(repo["language"]))
+
+        if repo.get("weekly_stars"):
+
+            meta_bits.append(
+                f"{repo['weekly_stars']} stars this week"
+            )
+
+        meta = " · ".join(meta_bits)
+
+        cards.append(
+            f"""
+            <div class="item-card item-card-accent">
+              <div class="item-text"><a href="{url}">{title}</a></div>
+              {f'<div class="item-meta">{meta}</div>' if meta else ''}
+              {f'<div class="item-meta">{description}</div>' if description else ''}
+            </div>
+            """
+        )
+
+    return "Top 10 Trending Repos", "\n".join(cards)
 
 
 def detect_source_concepts(record):
@@ -4579,6 +5327,7 @@ def build_daily_brief_html(
     source_catalog,
     concepts,
     topic_coverage,
+    trending_repositories,
     digging_deeper_title,
     digging_deeper_uri,
     podcast_links=None,
@@ -4646,6 +5395,11 @@ def build_daily_brief_html(
         next_recommended
     )
 
+    trending_repositories_title, trending_repositories_html = render_trending_repositories_html(
+        trending_repositories or [],
+        limit=10
+    )
+
     source_clusters = build_source_clusters(
         source_catalog,
         brief_for_ranking,
@@ -4654,6 +5408,11 @@ def build_daily_brief_html(
 
     source_clusters_html = render_source_clusters_html(
         source_clusters
+    )
+
+    radar_triage_html = render_radar_triage_html(
+        source_catalog,
+        source_catalog
     )
 
     highlights = brief.get(
@@ -5485,6 +6244,7 @@ def build_daily_brief_html(
       <div class="report-nav" id="top-nav">
         <a href="#summary">Executive Summary</a>
         <a href="#next-reading">Next Recommended Reading</a>
+        <a href="#repos">{html_escape(trending_repositories_title)}</a>
         <a href="#developments">Key Developments</a>
         <a href="#themes">Emerging Themes</a>
         <a href="#podcast">Podcast</a>
@@ -5508,6 +6268,15 @@ def build_daily_brief_html(
             {summary_html}
           </ul>
         </div>
+        <div class="section" id="radar">
+          <div class="section-header">
+            <h2>Radar Triage</h2>
+            <a class="section-back" href="#top-nav">Back to navigation</a>
+          </div>
+          <div class="item-grid">
+            {radar_triage_html}
+          </div>
+        </div>
         <div class="section" id="active-areas">
           <div class="item-grid">
             {active_areas_html}
@@ -5526,6 +6295,15 @@ def build_daily_brief_html(
           </div>
           <div class="item-grid">
             {next_recommended_html}
+          </div>
+        </div>
+        <div class="section" id="repos">
+          <div class="section-header">
+            <h2>{html_escape(trending_repositories_title)}</h2>
+            <a class="section-back" href="#top-nav">Back to navigation</a>
+          </div>
+          <div class="item-grid">
+            {trending_repositories_html}
           </div>
         </div>
         <div class="section" id="developments">
@@ -5797,7 +6575,8 @@ def render_daily_brief(
     topic,
     brief,
     source_catalog,
-    topic_coverage=None
+    topic_coverage=None,
+    trending_repositories=None
 ):
 
     lines = []
@@ -5868,6 +6647,26 @@ def render_daily_brief(
             "- No summary points were generated for this brief."
         )
 
+    lines.append("")
+
+    lines.extend(
+        render_trending_repositories_markdown(
+            trending_repositories or [],
+            limit=10
+        ).splitlines()
+    )
+
+    lines.append("")
+
+    lines.extend(
+        render_radar_triage_markdown(
+            source_catalog,
+            raw_source_count=sum(
+                int(item.get("duplicate_count", 1) or 1)
+                for item in source_catalog
+            )
+        ).splitlines()
+    )
     lines.append("")
 
     lines.append("### Active Areas")
@@ -7272,7 +8071,7 @@ def generate_dashboard(
     # =====================================
 
     dashboard += (
-        "\n## Recent Source Clusters\n\n"
+        "\n## Radar Triage\n\n"
     )
 
     recent_source_notes = collect_recent_source_notes(
@@ -7283,11 +8082,76 @@ def generate_dashboard(
         recent_source_notes
     )
 
+    radar_catalog = build_story_radar_catalog(
+        recent_source_catalog,
+        radar_config=CONFIG.get("radar", {})
+    )
+
+    if radar_catalog:
+
+        raw_source_count = sum(
+            int(item.get("duplicate_count", 1) or 1)
+            for item in radar_catalog
+        )
+        hot_count = sum(
+            1
+            for item in radar_catalog
+            if item.get("radar_label") in {"Hot", "Strong"}
+        )
+
+        dashboard += (
+            f"- Unique stories: {len(radar_catalog)}\n"
+            f"- Raw notes collapsed: {raw_source_count}\n"
+            f"- High-priority stories: {hot_count}\n"
+        )
+
+        for item in radar_catalog[:8]:
+
+            title = item.get("note_title") or item.get("title") or "Untitled"
+            label = item.get("radar_label", "Background")
+            score = float(item.get("radar_score", 0.0) or 0.0)
+            domain = item.get("domain", "")
+            duplicates = int(item.get("duplicate_count", 1) or 1)
+            line = (
+                f"- [[{title}]] · {label} "
+                f"({score:.2f})"
+            )
+
+            if domain:
+
+                line += f" · {domain}"
+
+            if duplicates > 1:
+
+                line += f" · {duplicates} variants"
+
+            dashboard += f"{line}\n"
+
+            context = item.get("radar_context", "")
+            if context:
+
+                dashboard += f"  - Context: {context}\n"
+
+            discussion = item.get("discussion_summary", "")
+            if discussion:
+
+                dashboard += f"  - Discussion: {discussion}\n"
+
+    else:
+
+        dashboard += (
+            "- No deduplicated stories found yet\n"
+        )
+
     recent_source_clusters = build_source_clusters(
         recent_source_catalog,
         {
             "source_highlights": []
         }
+    )
+
+    dashboard += (
+        "\n## Recent Source Clusters\n\n"
     )
 
     if recent_source_clusters:
@@ -7593,6 +8457,9 @@ source_records.extend(
     manual_source_records
 )
 
+last30days_source_records = []
+last30days_diagnostics = None
+
 personal_source_limit_raw = os.getenv(
     "PERSONAL_SOURCE_INGEST_LIMIT",
     "10"
@@ -7627,6 +8494,35 @@ personal_source_records = ingest_personal_sources(
 source_records.extend(
     personal_source_records
 )
+
+last30days_limit_raw = os.getenv(
+    "LAST30DAYS_IMPORT_LIMIT",
+    str(last30days_integration_config().get("max_candidates", 12))
+)
+
+try:
+
+    last30days_limit = int(last30days_limit_raw)
+
+except ValueError:
+
+    last30days_limit = 12
+
+last30days_source_records, last30days_diagnostics = ingest_last30days_sources(
+    TOPIC,
+    limit=last30days_limit
+)
+
+source_records.extend(
+    last30days_source_records
+)
+
+if last30days_diagnostics and last30days_diagnostics.get("candidates") is not None:
+
+    source_list = ", ".join(last30days_diagnostics.get("sources", [])) or "no sources"
+    print(
+        f"last30days integration imported {last30days_diagnostics.get('candidates', 0)} candidate(s) from {source_list}"
+    )
 
 # =========================================================
 # COMBINE ARTICLES
@@ -7809,28 +8705,59 @@ if not recent_source_notes:
 if not recent_source_notes:
 
     recent_source_notes = collect_recent_source_notes(
-        hours=72
+        hours=30 * 24
     )
     daily_scope_label = "Recent Overview"
-    daily_source_window_hours = 72
+    daily_source_window_hours = 30 * 24
 
-source_catalog = build_source_catalog(
+raw_source_catalog = build_source_catalog(
     recent_source_notes
 )
 
-recent_source_digest = build_recent_source_digest(
-    source_catalog
+brief_source_catalog = split_brief_source_catalog(
+    raw_source_catalog
+)
+
+preliminary_topic_coverage = build_topic_coverage(
+    brief_source_catalog
+)
+
+preliminary_topic_coverage_lookup = {
+    normalize_topic_label(item["topic"]): item["count"]
+    for item in preliminary_topic_coverage
+    if item.get("topic")
+}
+
+source_catalog = build_story_radar_catalog(
+    raw_source_catalog,
+    topic_coverage_lookup=preliminary_topic_coverage_lookup,
+    radar_config=CONFIG.get("radar", {})
 )
 
 topic_coverage = build_topic_coverage(
-    source_catalog
+    brief_source_catalog
+)
+
+topic_coverage_lookup = {
+    normalize_topic_label(item["topic"]): item["count"]
+    for item in topic_coverage
+    if item.get("topic")
+}
+
+recent_source_digest = build_recent_source_digest(
+    brief_source_catalog
 )
 
 digging_deeper_title = f"Digging Deeper - {today_stamp}"
 
+trending_repositories = build_trending_repositories(
+    source_catalog,
+    limit=10
+)
+
 daily_brief = generate_daily_brief(
     daily_scope_label,
-    source_catalog,
+    brief_source_catalog,
     recent_source_digest,
     concepts,
     topic_coverage,
@@ -7841,7 +8768,8 @@ daily_brief_content = render_daily_brief(
     daily_scope_label,
     daily_brief,
     source_catalog,
-    topic_coverage
+    topic_coverage,
+    trending_repositories
 )
 
 daily_brief_content += (
@@ -8114,6 +9042,7 @@ daily_brief_html = build_daily_brief_html(
     source_catalog,
     concepts,
     topic_coverage,
+    trending_repositories,
     digging_deeper_title,
     (
         vault.path("Daily", digging_deeper_title)

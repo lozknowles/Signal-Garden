@@ -188,6 +188,27 @@ def build_recent_source_digest(source_records, max_sources=12):
             f"URL: {record.get('url', '')}\n"
         )
 
+        if record.get("radar_label") or record.get("radar_score") is not None:
+            header += (
+                f"Radar: {record.get('radar_label', '')} "
+                f"({record.get('radar_score', '')})\n"
+            )
+
+        if record.get("radar_context"):
+            header += (
+                f"Context:\n{record.get('radar_context')}\n"
+            )
+
+        if record.get("discussion_summary"):
+            header += (
+                f"Discussion:\n{record.get('discussion_summary')}\n"
+            )
+
+        if record.get("duplicate_count", 1) and int(record.get("duplicate_count", 1)) > 1:
+            header += (
+                f"Duplicates: {record.get('duplicate_count')}\n"
+            )
+
         excerpt = record.get("content_excerpt", "").strip()
 
         if excerpt:

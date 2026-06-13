@@ -7,10 +7,157 @@ const SOURCE_TYPES = [
   ["tweet", "Direct tweet URL"],
 ];
 
+const RADAR_DEFAULTS = {
+  thresholds: {
+    hot: 5.5,
+    strong: 3.5,
+    watch: 2,
+  },
+  weights: {
+    trusted_domains: {
+      "arxiv.org": 2,
+      "developer.android.com": 1.5,
+      "developer.apple.com": 1.5,
+      "docs.expo.dev": 1,
+      "github.com": 1,
+      "news.ycombinator.com": 1,
+      "openai.com": 1.5,
+      "reddit.com": 0.75,
+      "reactnative.dev": 1.25,
+      "web.dev": 1,
+    },
+    freshness: {
+      "6h": 2,
+      "24h": 1.5,
+      "72h": 1,
+    },
+    depth: {
+      full: 1.25,
+      long: 0.75,
+      medium: 0.5,
+    },
+    title: {
+      signal: 0.75,
+      generic: -0.25,
+      descriptive: 0.25,
+    },
+    metadata: {
+      description: 0.25,
+      published: 0.25,
+    },
+    duplicate_bonus_max: 1.5,
+    duplicate_bonus_scale: 0.55,
+    topic: {
+      new: 1,
+      emerging: 0.75,
+      active: 0.5,
+    },
+  },
+};
+
+const RADAR_PRESETS = {
+  balanced: {
+    label: "Balanced",
+    description: "Close to the default scoring model.",
+    apply: () => cloneRadarDefaults(),
+  },
+  aggressive: {
+    label: "Aggressive",
+    description: "More stories bubble up faster.",
+    apply: () => {
+      const preset = cloneRadarDefaults();
+      preset.thresholds.hot = 4.2;
+      preset.thresholds.strong = 2.8;
+      preset.thresholds.watch = 1.4;
+      preset.weights.freshness["6h"] = 2.5;
+      preset.weights.freshness["24h"] = 1.8;
+      preset.weights.duplicate_bonus_max = 2.25;
+      preset.weights.duplicate_bonus_scale = 0.7;
+      preset.weights.topic.new = 1.4;
+      preset.weights.topic.emerging = 1.0;
+      preset.weights.topic.active = 0.65;
+      return preset;
+    },
+  },
+  noise_filtering: {
+    label: "Noise Filtering",
+    description: "Raises the bar and favors trusted sources.",
+    apply: () => {
+      const preset = cloneRadarDefaults();
+      preset.thresholds.hot = 6.5;
+      preset.thresholds.strong = 4.6;
+      preset.thresholds.watch = 2.6;
+      preset.weights.freshness["6h"] = 1.8;
+      preset.weights.freshness["24h"] = 1.2;
+      preset.weights.duplicate_bonus_max = 1.2;
+      preset.weights.duplicate_bonus_scale = 0.45;
+      Object.keys(preset.weights.trusted_domains).forEach((domain) => {
+        preset.weights.trusted_domains[domain] = clamp(
+          Number(preset.weights.trusted_domains[domain] || 0) + 0.35,
+          0,
+          4
+        );
+      });
+      preset.weights.title.signal = 0.85;
+      preset.weights.title.generic = -0.35;
+      preset.weights.topic.new = 0.7;
+      preset.weights.topic.emerging = 0.5;
+      preset.weights.topic.active = 0.35;
+      return preset;
+    },
+  },
+};
+
 function extractUrls(text) {
   return [...(text || "").matchAll(/https?:\/\/[^\s<>"']+/g)].map((match) =>
     match[0].replace(/[.,);]+$/, "")
   );
+}
+
+function clamp(value, min, max) {
+  return Math.min(max, Math.max(min, value));
+}
+
+function cloneRadarDefaults() {
+  return JSON.parse(JSON.stringify(RADAR_DEFAULTS));
+}
+
+function mergeRadarConfig(config = {}) {
+  const merged = cloneRadarDefaults();
+  const incoming = config.radar || {};
+
+  Object.assign(merged.thresholds, incoming.thresholds || {});
+
+  const incomingWeights = incoming.weights || {};
+  Object.assign(merged.weights.trusted_domains, incomingWeights.trusted_domains || {});
+  Object.assign(merged.weights.freshness, incomingWeights.freshness || {});
+  Object.assign(merged.weights.depth, incomingWeights.depth || {});
+  Object.assign(merged.weights.title, incomingWeights.title || {});
+  Object.assign(merged.weights.metadata, incomingWeights.metadata || {});
+  Object.assign(merged.weights.topic, incomingWeights.topic || {});
+
+  if (incomingWeights.duplicate_bonus_max !== undefined) {
+    merged.weights.duplicate_bonus_max = incomingWeights.duplicate_bonus_max;
+  }
+  if (incomingWeights.duplicate_bonus_scale !== undefined) {
+    merged.weights.duplicate_bonus_scale = incomingWeights.duplicate_bonus_scale;
+  }
+
+  return merged;
+}
+
+function updateNestedConfig(config, path, value) {
+  const next = JSON.parse(JSON.stringify(config));
+  let cursor = next;
+
+  for (let index = 0; index < path.length - 1; index += 1) {
+    const key = path[index];
+    cursor[key] = cursor[key] && typeof cursor[key] === "object" ? { ...cursor[key] } : {};
+    cursor = cursor[key];
+  }
+
+  cursor[path[path.length - 1]] = value;
+  return next;
 }
 
 async function api(path, options = {}) {
@@ -120,6 +267,441 @@ function ListEditor({ title, values, onChange }) {
         },
       }),
       h("button", { className: "button primary", onClick: add }, "Add")
+    )
+  );
+}
+
+function SliderDial({ label, hint, value, min, max, step, onChange, unit = "" }) {
+  const displayValue = Number.isFinite(value) ? value : Number(value || 0);
+
+  return h(
+    "div",
+    { className: "dial" },
+    h(
+      "div",
+      { className: "dial-head" },
+      h("div", { className: "dial-label" }, label),
+      h("div", { className: "dial-value" }, `${displayValue}${unit}`)
+    ),
+    h("input", {
+      className: "dial-range",
+      type: "range",
+      min,
+      max,
+      step,
+      value: displayValue,
+      onChange: (event) => onChange(Number(event.target.value)),
+    }),
+    hint ? h("div", { className: "dial-hint" }, hint) : null
+  );
+}
+
+function DomainWeightsEditor({ weights, onChange }) {
+  const [domainDraft, setDomainDraft] = useState("");
+  const [weightDraft, setWeightDraft] = useState("1");
+  const entries = Object.entries(weights || {}).sort(([a], [b]) =>
+    a.localeCompare(b)
+  );
+
+  const addDomain = () => {
+    const domain = domainDraft.trim().toLowerCase();
+    if (!domain) return;
+
+    const weight = Number(weightDraft);
+    const next = { ...(weights || {}) };
+    next[domain] = Number.isFinite(weight) ? weight : 1;
+    onChange(next);
+    setDomainDraft("");
+    setWeightDraft("1");
+  };
+
+  return h(
+    "section",
+    { className: "panel" },
+    h("h2", null, "Trusted Domains"),
+    h(
+      "p",
+      { className: "small" },
+      "Edit the per-domain boosts that feed the radar score. Higher numbers push stories up more often."
+    ),
+    h(
+      "div",
+      { className: "trusted-domain-list" },
+      entries.map(([domain, weight]) =>
+        h(
+          "div",
+          { className: "trusted-domain-row", key: domain },
+          h("input", {
+            className: "input",
+            value: domain,
+            disabled: true,
+          }),
+          h("input", {
+            className: "input",
+            type: "number",
+            step: 0.05,
+            min: 0,
+            max: 4,
+            value: weight,
+            onChange: (event) =>
+              onChange({
+                ...(weights || {}),
+                [domain]: Number(event.target.value),
+              }),
+          }),
+          h(
+            "button",
+            {
+              className: "button",
+              onClick: () => {
+                const next = { ...(weights || {}) };
+                delete next[domain];
+                onChange(next);
+              },
+            },
+            "Remove"
+          )
+        )
+      )
+    ),
+    h(
+      "div",
+      { className: "trusted-domain-add" },
+      h("input", {
+        className: "input",
+        value: domainDraft,
+        onChange: (event) => setDomainDraft(event.target.value),
+        placeholder: "domain.com",
+      }),
+      h("input", {
+        className: "input",
+        type: "number",
+        step: 0.05,
+        min: 0,
+        max: 4,
+        value: weightDraft,
+        onChange: (event) => setWeightDraft(event.target.value),
+      }),
+      h("button", { className: "button primary", onClick: addDomain }, "Add Domain")
+    )
+  );
+}
+
+function buildPreviewStory(sample) {
+  const now = new Date().toISOString();
+  if (!sample) {
+    return {
+      id: "synthetic-preview",
+      title: "A new open source news radar ships",
+      note_title: "A new open source news radar ships",
+      full_title: "A new open source news radar ships",
+      url: "https://news.ycombinator.com/item?id=123456",
+      domain: "news.ycombinator.com",
+      published: now,
+      retrieved_at: now,
+      description: "An announcement worth watching.",
+      content_excerpt:
+        "The project introduces deduplication, scoring, and live tuning.",
+      word_count: 900,
+      duplicate_count: 2,
+      topic: "AI agents",
+    };
+  }
+
+  return {
+    id: sample.id || sample.note_title || sample.title || "preview-sample",
+    title: sample.title || sample.note_title || sample.full_title || "Preview sample",
+    note_title: sample.note_title || sample.title || sample.full_title || "Preview sample",
+    full_title: sample.full_title || sample.title || sample.note_title || "Preview sample",
+    url: sample.url || "https://example.com/preview",
+    domain: sample.domain || "example.com",
+    published: sample.published || now,
+    retrieved_at: sample.retrieved_at || now,
+    description: sample.description || "A recent source note from the vault.",
+    content_excerpt:
+      sample.content_excerpt || sample.description || "A recent source note from the vault.",
+    word_count: Number(sample.word_count) || 600,
+    duplicate_count: Number(sample.duplicate_count) || 1,
+    topic: sample.topic || "",
+  };
+}
+
+function formatPreviewSignals(signals) {
+  return Array.isArray(signals) && signals.length ? signals.join(", ") : "none";
+}
+
+function formatSignedDelta(value) {
+  const number = Number(value || 0);
+  return `${number >= 0 ? "+" : ""}${number.toFixed(2)}`;
+}
+
+function RadarPreview({
+  config,
+  samples,
+  selectedSampleId,
+  onSampleChange,
+  comparePreset,
+  onComparePresetChange,
+}) {
+  const selectedSample = useMemo(
+    () =>
+      (samples || []).find((sample) => String(sample.id || "") === String(selectedSampleId || "")) ||
+      null,
+    [samples, selectedSampleId]
+  );
+
+  const [story, setStory] = useState(() => buildPreviewStory(selectedSample));
+  const [preview, setPreview] = useState(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setStory(buildPreviewStory(selectedSample));
+  }, [selectedSample]);
+
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(async () => {
+      try {
+        const payload = await api("/api/radar-preview", {
+          method: "POST",
+          body: JSON.stringify({
+            config,
+            story,
+            compare_preset: comparePreset,
+          }),
+        });
+        if (!cancelled) {
+          setPreview(payload);
+          setError("");
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err.message);
+        }
+      }
+    }, 250);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [config, story, comparePreset]);
+
+  const updateStory = (patch) => {
+    setStory({ ...story, ...patch });
+  };
+
+  const previewSampleOptions = [
+    { value: "", label: "Synthetic sample" },
+    ...(samples || []).map((sample) => ({
+      value: String(sample.id || sample.note_title || sample.title || ""),
+      label: `${sample.note_title || sample.title || sample.full_title || "Untitled"}${sample.domain ? ` · ${sample.domain}` : ""}`,
+    })),
+  ];
+  const comparePresetOptions = [
+    { value: "default", label: "Default" },
+    ...Object.entries(RADAR_PRESETS).map(([key, preset]) => ({
+      value: key,
+      label: preset.label,
+    })),
+  ];
+
+  return h(
+    "section",
+    { className: "panel" },
+    h(
+      "div",
+      { className: "panel-head" },
+      h("h2", null, "Live Preview"),
+      h(
+        "label",
+        { className: "preview-compare-select" },
+        h("span", null, "Compare against"),
+        h(
+          "select",
+          {
+            className: "select",
+            value: comparePreset,
+            onChange: (event) => onComparePresetChange(event.target.value),
+          },
+          comparePresetOptions.map((option) =>
+            h("option", { key: option.value, value: option.value }, option.label)
+          )
+        )
+      )
+    ),
+    h(
+      "p",
+      { className: "small" },
+      "Tweak the story below, or pick a recent source note, and watch the scorer re-rank it with the current radar settings."
+    ),
+    h(
+      "div",
+      { className: "preview-controls" },
+      h(
+        "label",
+        { className: "field" },
+        h("span", null, "Preview sample"),
+        h(
+          "select",
+          {
+            className: "select",
+            value: selectedSampleId,
+            onChange: (event) => onSampleChange(event.target.value),
+          },
+          previewSampleOptions.map((option) =>
+            h("option", { key: option.value || "synthetic", value: option.value }, option.label)
+          )
+        )
+      ),
+      h(
+        "div",
+        { className: "small preview-sample-meta" },
+        selectedSample
+          ? `${selectedSample.note_title || selectedSample.title || "Sample"}${selectedSample.domain ? ` · ${selectedSample.domain}` : ""}${selectedSample.retrieved_at ? ` · Retrieved ${selectedSample.retrieved_at}` : ""}`
+          : "Synthetic sample from the preview editor."
+      )
+    ),
+    h(
+      "div",
+      { className: "grid" },
+      h(
+        "label",
+        { className: "field" },
+        h("span", null, "Title"),
+        h("input", {
+          className: "input",
+          value: story.title,
+          onChange: (event) =>
+            updateStory({
+              title: event.target.value,
+              note_title: event.target.value,
+              full_title: event.target.value,
+            }),
+        })
+      ),
+      h(
+        "label",
+        { className: "field" },
+        h("span", null, "Domain"),
+        h("input", {
+          className: "input",
+          value: story.domain,
+          onChange: (event) => updateStory({ domain: event.target.value }),
+        })
+      ),
+      h(
+        "label",
+        { className: "field" },
+        h("span", null, "URL"),
+        h("input", {
+          className: "input",
+          value: story.url,
+          onChange: (event) => updateStory({ url: event.target.value }),
+        })
+      ),
+      h(
+        "label",
+        { className: "field" },
+        h("span", null, "Duplicate Count"),
+        h("input", {
+          className: "input",
+          type: "number",
+          min: 1,
+          step: 1,
+          value: story.duplicate_count,
+          onChange: (event) =>
+            updateStory({ duplicate_count: Number(event.target.value) || 1 }),
+        })
+      ),
+    ),
+    h(
+      "div",
+      { className: "grid", style: { marginTop: 14 } },
+      h(
+        "label",
+        { className: "field" },
+        h("span", null, "Description"),
+        h("textarea", {
+          className: "textarea",
+          style: { minHeight: 88 },
+          value: story.description,
+          onChange: (event) => updateStory({ description: event.target.value }),
+        })
+      ),
+      h(
+        "label",
+        { className: "field" },
+        h("span", null, "Excerpt"),
+        h("textarea", {
+          className: "textarea",
+          style: { minHeight: 88 },
+          value: story.content_excerpt,
+          onChange: (event) => updateStory({ content_excerpt: event.target.value }),
+        })
+      )
+    ),
+    h(
+      "div",
+      { className: "preview-box" },
+      error
+        ? h("div", { className: "status error" }, error)
+        : preview
+        ? h(
+            React.Fragment,
+            null,
+            h("div", { className: "preview-score" }, `${preview.label} · ${preview.score}`),
+            h("div", { className: "small" }, `Signals: ${formatPreviewSignals(preview.signals)}`),
+            h("div", { className: "small" }, `Hot / Strong / Watch thresholds: ${preview.thresholds?.hot} / ${preview.thresholds?.strong} / ${preview.thresholds?.watch}`),
+            h(
+              "div",
+              { className: "preview-compare" },
+              h(
+                "div",
+                { className: "compare-card" },
+                h("div", { className: "compare-title" }, "Current"),
+                h("div", { className: "compare-score" }, `${preview.label} · ${preview.score}`),
+                h("div", { className: "small" }, formatPreviewSignals(preview.signals))
+              ),
+              h(
+                "div",
+                { className: "compare-card compare-default" },
+                h("div", { className: "compare-title" }, preview.baseline?.label || "Baseline"),
+                h("div", { className: "compare-score" }, `${preview.baseline?.score ?? "0.00"}`),
+                h("div", { className: "small" }, formatPreviewSignals(preview.baseline?.signals))
+              ),
+              h(
+                "div",
+                { className: "compare-card compare-delta" },
+                h("div", { className: "compare-title" }, "Delta"),
+                h("div", { className: "compare-score" }, formatSignedDelta(preview.baseline?.delta)),
+                h("div", { className: "small" }, "Positive means the current settings push this story higher.")
+              )
+            ),
+            h(
+              "div",
+              { className: "why-changed" },
+              h("div", { className: "why-title" }, "Why changed"),
+              h("div", { className: "why-summary" }, preview.explanation?.summary || "No explanation available."),
+              h(
+                "div",
+                { className: "why-grid" },
+                h(
+                  "div",
+                  { className: "why-card" },
+                  h("div", { className: "compare-title" }, "Added signals"),
+                  h("div", { className: "why-list" }, formatPreviewSignals(preview.explanation?.added_signals))
+                ),
+                h(
+                  "div",
+                  { className: "why-card" },
+                  h("div", { className: "compare-title" }, "Removed signals"),
+                  h("div", { className: "why-list" }, formatPreviewSignals(preview.explanation?.removed_signals))
+                )
+              )
+            )
+          )
+        : h("div", { className: "small" }, "Previewing radar score...")
     )
   );
 }
@@ -267,11 +849,68 @@ function Inbox({ state, setState, setStatus }) {
 function Config({ state, setState, setStatus }) {
   const [config, setConfig] = useState(state.config || {});
   const [raw, setRaw] = useState(JSON.stringify(state.config || {}, null, 2));
+  const [previewSamples, setPreviewSamples] = useState([]);
+  const [selectedSampleId, setSelectedSampleId] = useState("");
+  const [comparePreset, setComparePreset] = useState("default");
+  const radar = mergeRadarConfig(config);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    api("/api/radar-samples")
+      .then((payload) => {
+        if (cancelled) return;
+        const nextSamples = Array.isArray(payload.samples) ? payload.samples : [];
+        setPreviewSamples(nextSamples);
+        setSelectedSampleId((current) => {
+          if (current) return current;
+          return nextSamples.length ? String(nextSamples[0].id || "") : "";
+        });
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setStatus({ type: "error", message: error.message });
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [setStatus]);
 
   const updateList = (key, values) => {
     const next = { ...config, [key]: values };
     setConfig(next);
     setRaw(JSON.stringify(next, null, 2));
+  };
+
+  const updateConfig = (next) => {
+    setConfig(next);
+    setRaw(JSON.stringify(next, null, 2));
+  };
+
+  const updateRadar = (path, value) => {
+    const next = updateNestedConfig(
+      { ...config, radar: mergeRadarConfig(config) },
+      ["radar", ...path],
+      value
+    );
+    updateConfig(next);
+  };
+
+  const resetRadar = () => {
+    const next = updateNestedConfig(config, ["radar"], cloneRadarDefaults());
+    updateConfig(next);
+    setStatus({ type: "ok", message: "Reset radar dials to defaults." });
+  };
+
+  const applyPreset = (presetKey) => {
+    const preset = RADAR_PRESETS[presetKey];
+    if (!preset) return;
+
+    const next = updateNestedConfig(config, ["radar"], preset.apply());
+    updateConfig(next);
+    setStatus({ type: "ok", message: `Applied ${preset.label} radar preset.` });
   };
 
   const save = async () => {
@@ -287,8 +926,7 @@ function Config({ state, setState, setStatus }) {
       method: "POST",
       body: JSON.stringify({ config: parsed }),
     });
-    setConfig(payload.config);
-    setRaw(JSON.stringify(payload.config, null, 2));
+    updateConfig(payload.config);
     setState({ ...state, config: payload.config });
     setStatus({ type: "ok", message: "Saved areas.json." });
   };
@@ -310,6 +948,161 @@ function Config({ state, setState, setStatus }) {
         onChange: (values) => updateList("preferred_sources", values),
       })
     ),
+    h(
+      "section",
+      { className: "panel" },
+      h("h2", null, "Radar Presets"),
+      h(
+        "p",
+        { className: "small" },
+        "Choose a starting point, then fine-tune the dials and domain weights below."
+      ),
+      h(
+        "div",
+        { className: "preset-grid" },
+        Object.entries(RADAR_PRESETS).map(([key, preset]) =>
+          h(
+            "button",
+            {
+              key,
+              className: "preset-card",
+              onClick: () => applyPreset(key),
+            },
+            h("div", { className: "preset-title" }, preset.label),
+            h("div", { className: "preset-description" }, preset.description)
+          )
+        )
+      )
+    ),
+    h(
+      "section",
+      { className: "panel" },
+      h(
+        "div",
+        { className: "panel-head" },
+        h("h2", null, "Radar Score"),
+        h("button", { className: "button", onClick: resetRadar }, "Reset Dials")
+      ),
+      h(
+        "p",
+        { className: "small" },
+        "These dials tune the radar score used for deduped stories, source ranking, and the triage view."
+      ),
+      h(
+        "div",
+        { className: "dial-grid" },
+        h(SliderDial, {
+          label: "Hot threshold",
+          hint: "Scores at or above this become the top tier.",
+          value: radar.thresholds.hot,
+          min: 0,
+          max: 12,
+          step: 0.1,
+          onChange: (value) =>
+            updateRadar(
+              ["thresholds", "hot"],
+              clamp(value, radar.thresholds.strong + 0.1, 12)
+            ),
+        }),
+        h(SliderDial, {
+          label: "Strong threshold",
+          hint: "Items above this are worth immediate attention.",
+          value: radar.thresholds.strong,
+          min: 0,
+          max: 10,
+          step: 0.1,
+          onChange: (value) =>
+            updateRadar(
+              ["thresholds", "strong"],
+              clamp(
+                value,
+                radar.thresholds.watch + 0.1,
+                radar.thresholds.hot - 0.1
+              )
+            ),
+        }),
+        h(SliderDial, {
+          label: "Watch threshold",
+          hint: "Below this, stories stay in the background lane.",
+          value: radar.thresholds.watch,
+          min: 0,
+          max: 8,
+          step: 0.1,
+          onChange: (value) =>
+            updateRadar(
+              ["thresholds", "watch"],
+              clamp(value, 0, radar.thresholds.strong - 0.1)
+            ),
+        }),
+        h(SliderDial, {
+          label: "Trusted-domain boost",
+          hint: "How much a top-tier domain helps the score.",
+          value: Object.values(radar.weights.trusted_domains).reduce(
+            (sum, current) => sum + Number(current || 0),
+            0
+          ) / Math.max(Object.keys(radar.weights.trusted_domains).length, 1),
+          min: 0,
+          max: 4,
+          step: 0.05,
+          onChange: (value) => {
+            const next = {};
+            Object.keys(radar.weights.trusted_domains).forEach((domain) => {
+              next[domain] = value;
+            });
+            updateRadar(["weights", "trusted_domains"], next);
+          },
+          unit: "",
+        }),
+        h(SliderDial, {
+          label: "Freshness boost (6h)",
+          hint: "Rewards stories that are very fresh.",
+          value: radar.weights.freshness["6h"],
+          min: 0,
+          max: 4,
+          step: 0.05,
+          onChange: (value) => updateRadar(["weights", "freshness", "6h"], value),
+        }),
+        h(SliderDial, {
+          label: "Freshness boost (24h)",
+          hint: "Rewards stories from the last day.",
+          value: radar.weights.freshness["24h"],
+          min: 0,
+          max: 3,
+          step: 0.05,
+          onChange: (value) => updateRadar(["weights", "freshness", "24h"], value),
+        }),
+        h(SliderDial, {
+          label: "Duplicate bonus",
+          hint: "How much repeated coverage should lift a story.",
+          value: radar.weights.duplicate_bonus_max,
+          min: 0,
+          max: 4,
+          step: 0.05,
+          onChange: (value) => updateRadar(["weights", "duplicate_bonus_max"], value),
+        }),
+        h(SliderDial, {
+          label: "Duplicate curve",
+          hint: "How quickly repeated copies boost the score.",
+          value: radar.weights.duplicate_bonus_scale,
+          min: 0,
+          max: 1.5,
+          step: 0.01,
+          onChange: (value) => updateRadar(["weights", "duplicate_bonus_scale"], value),
+        })
+      )
+    ),
+    h(DomainWeightsEditor, {
+      weights: radar.weights.trusted_domains,
+      onChange: (nextWeights) => updateRadar(["weights", "trusted_domains"], nextWeights),
+    }),
+    h(RadarPreview, {
+      config: radar,
+      samples: previewSamples,
+      selectedSampleId,
+      onSampleChange: setSelectedSampleId,
+      comparePreset,
+      onComparePresetChange: setComparePreset,
+    }),
     h(
       "section",
       { className: "panel" },

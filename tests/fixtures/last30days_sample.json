@@ -1,0 +1,85 @@
+{
+  "topic": "Signal Garden integration test",
+  "range_from": "2026-05-14",
+  "range_to": "2026-06-13",
+  "generated_at": "2026-06-13T07:43:32.061314+00:00",
+  "artifacts": {
+    "plan_source": "deterministic"
+  },
+  "warnings": [],
+  "errors_by_source": {},
+  "clusters": [
+    {
+      "cluster_id": "cluster-1",
+      "title": "Digg cluster about \"Signal Garden\" integration test",
+      "candidate_ids": ["https://di.gg/ai/mock1abc"],
+      "representative_ids": ["https://di.gg/ai/mock1abc"],
+      "sources": ["digg"],
+      "score": 50.81,
+      "uncertainty": null
+    }
+  ],
+  "ranked_candidates": [
+    {
+      "candidate_id": "https://di.gg/ai/mock1abc",
+      "cluster_id": "cluster-1",
+      "engagement": 100,
+      "external_score": null,
+      "explanation": "fallback-local-score",
+      "final_score": 50.81,
+      "freshness": 94,
+      "fun_score": 53.3,
+      "item_id": "mock1abc",
+      "local_relevance": 0.37,
+      "metadata": {
+        "provenance": [
+          {
+            "item_id": "mock1abc",
+            "native_rank": 1,
+            "source": "digg",
+            "subquery_label": "primary"
+          }
+        ]
+      },
+      "native_ranks": {
+        "primary:digg": 1
+      },
+      "rrf_score": 0.0009643201542912247,
+      "snippet": "Curated cluster summarizing recent discussion across the AI 1000.",
+      "source": "digg",
+      "source_items": [
+        {
+          "body": "Curated cluster summarizing recent discussion across the AI 1000.",
+          "container": "Digg",
+          "engagement": {
+            "postCount": 8,
+            "rank": 2,
+            "rank_score": 49.0,
+            "uniqueAuthors": 5
+          },
+          "item_id": "mock1abc",
+          "metadata": {
+            "posts": [
+              {
+                "body": "Quote from the AI 1000 about Signal Garden.",
+                "display_name": "Example Dev",
+                "post_type": "tweet",
+                "username": "exampledev",
+                "x_url": "https://x.com/exampledev/status/1"
+              }
+            ]
+          },
+          "published_at": "2026-06-10",
+          "source": "digg",
+          "title": "Digg cluster about Signal Garden",
+          "url": "https://di.gg/ai/mock1abc"
+        }
+      ],
+      "source_quality": 0.85,
+      "sources": ["digg"],
+      "subquery_labels": ["primary"],
+      "title": "Digg cluster about Signal Garden",
+      "url": "https://di.gg/ai/mock1abc"
+    }
+  ]
+}

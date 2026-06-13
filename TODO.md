@@ -1,5 +1,24 @@
 # Signal Garden TODO
 
+## News Radar Parity
+
+- [x] Add story deduplication before synthesis so repeated links collapse into a single canonical item.
+- [x] Add AI scoring and filtering for incoming stories so the daily brief can prioritize the strongest items first.
+- [x] Add an enrichment pass for high-priority stories to fetch background context on people, projects, and terms.
+- [x] Add discussion summaries for HN, Reddit, and other sources with comment threads.
+- [x] Add a "new today" versus "already known" split so the radar view emphasizes fresh developments.
+- [x] Add a radar-style triage dashboard for queued items, clusters, scores, and emerging topics.
+- [x] Add graphical radar score dials for thresholds and weight tuning in the admin app.
+- [x] Add source-level tuning controls for weights, thresholds, freshness windows, and preferred source types.
+- [x] Add per-domain trusted-source weight editing in the admin app.
+- [x] Add a live preview that re-scores a sample story as the radar settings change.
+- [x] Add preset radar modes for balanced, aggressive, and noise-filtering tuning.
+- [x] Add a before/after baseline comparison in the live radar preview.
+- [x] Add recent source-note samples, named preset comparisons, and a "why changed" explainer to the radar preview.
+- [x] Add a dedicated Top 10 Trending Repos section to the daily PDF and HTML report.
+- [x] Broaden daily source collection so an empty `Sources/` folder can fall back to recent vault notes instead of producing an empty brief.
+- [ ] Add bilingual briefing output if multi-language delivery becomes a priority for the project.
+
 ## Top 10 Future Improvements
 
 - [x] Add a semantic data validator for `concept_state.json`, `concept_relationships.json`, queue state, source metadata, and Open Notebook handoff metadata.
@@ -20,6 +39,11 @@
 - [ ] Tune relationship alert thresholds after a week of real runs.
 - [ ] Add tests around source quality scoring and weekly comparison tables.
 - [ ] Add optional authenticated X/API connectors for users who want native social ingestion beyond RSS/feed bridges and direct URLs.
+- [ ] Add an opt-in `last30days` run mode that can be triggered from the CLI instead of only via topic gating in `research_agent.py`.
+- [ ] Add integration tests that exercise a real `last30days` JSON fixture through the full source-note write path.
+- [ ] Add a dedicated CLI switch for `last30days` imports so the provider can be run outside the normal topic gate.
+- [ ] Add a small end-to-end test that writes a `last30days` source note into a fixture vault.
+- [ ] Add a regression test for multi-topic `last30days` imports and the merged Top 10 Trending Repos section.
 - [ ] Vendor or locally build the React admin app so it works fully offline instead of loading React from a CDN.
 - [ ] Configure Google Drive upload through either Drive for Desktop local sync or `rclone`.
 
